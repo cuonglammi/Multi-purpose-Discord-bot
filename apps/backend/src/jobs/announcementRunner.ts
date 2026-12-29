@@ -47,11 +47,13 @@ export async function runDueAnnouncements(client: Client) {
     take: 25
   });
 
-  for (const announcement of due) {
+  for (const { id } of due) {
     try {
-      await processAnnouncement(client, announcement);
+      // Re-read: it may have been paused or deleted while earlier announcements were sent.
+      const announcement = await prisma.scheduledAnnouncement.findFirst({ where: { id, enabled: true } });
+      if (announcement) await processAnnouncement(client, announcement);
     } catch (error) {
-      console.error(`Could not update announcement ${announcement.id}:`, error);
+      console.error(`Could not process announcement ${id}:`, error);
     }
   }
 }

@@ -76,7 +76,9 @@ test('a database failure during authentication returns 500', async () => {
 
 async function runAnnouncement(row: object, send: () => Promise<void>) {
   mock.method(console, 'error', () => undefined);
-  stub('scheduledAnnouncement', 'findMany', async () => [{ id: 'a', failedAttempts: 0, intervalMinutes: null, ...row }]);
+  const announcement = { id: 'a', failedAttempts: 0, intervalMinutes: null, ...row };
+  stub('scheduledAnnouncement', 'findMany', async () => [announcement]);
+  stub('scheduledAnnouncement', 'findFirst', async () => announcement);
   const update = stub('scheduledAnnouncement', 'updateMany', async () => ({ count: 1 }));
   const channel = { isTextBased: () => true, send };
   await runDueAnnouncements({ guilds: { fetch: async () => ({ channels: { fetch: async () => channel } }) } } as unknown as Client);
@@ -95,6 +97,18 @@ test('failed announcements are retried, then stopped with the error kept', async
   assert.deepEqual(first, { lastError: 'Missing Access', failedAttempts: 1 });
   const last = await runAnnouncement({ failedAttempts: MAX_ATTEMPTS - 1 }, fail);
   assert.deepEqual(last, { lastError: 'Missing Access', failedAttempts: 0, enabled: false });
+});
+
+test('an announcement paused or deleted after selection is not sent', async () => {
+  const paused = new Set<string>();
+  const sent: string[] = [];
+  const row = (id: string) => ({ id, message: id, failedAttempts: 0, intervalMinutes: null });
+  stub('scheduledAnnouncement', 'findMany', async () => [row('first'), row('second')]);
+  stub('scheduledAnnouncement', 'findFirst', async ({ where }) => paused.has(where.id) ? null : row(where.id));
+  stub('scheduledAnnouncement', 'updateMany', async () => ({ count: 1 }));
+  const channel = { isTextBased: () => true, send: async (message: string) => { sent.push(message); paused.add('second'); } };
+  await runDueAnnouncements({ guilds: { fetch: async () => ({ channels: { fetch: async () => channel } }) } } as unknown as Client);
+  assert.deepEqual(sent, ['first']);
 });
 
 test('anti-spam records nothing for members it cannot time out', async () => {
