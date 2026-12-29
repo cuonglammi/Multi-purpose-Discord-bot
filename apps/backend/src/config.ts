@@ -9,6 +9,8 @@ const schema = z.object({
   DISCORD_GUILD_ID: z.string().optional().default(''),
   REGISTER_COMMANDS_ON_START: z.string().optional().default('false'),
   DATABASE_URL: z.string().min(1),
+  // Railway and similar hosts inject PORT; it takes precedence over BACKEND_PORT.
+  PORT: z.preprocess((value) => value || undefined, z.coerce.number().optional()),
   BACKEND_PORT: z.coerce.number().default(3001),
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   COOKIE_SECRET: z.string().min(16),
@@ -25,7 +27,7 @@ export const config = {
   discordGuildId: env.DISCORD_GUILD_ID || undefined,
   registerCommandsOnStart: env.REGISTER_COMMANDS_ON_START === 'true',
   databaseUrl: env.DATABASE_URL,
-  port: env.BACKEND_PORT,
+  port: env.PORT ?? env.BACKEND_PORT,
   frontendUrl: env.FRONTEND_URL,
   cookieSecret: env.COOKIE_SECRET,
   isProduction: env.NODE_ENV === 'production'

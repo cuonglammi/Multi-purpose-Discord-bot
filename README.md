@@ -19,7 +19,7 @@ A full-stack Discord management product:
 
 ### Extras scaffolded/implemented
 
-- XP/leveling system with cooldowns and generated SVG rank cards
+- XP/leveling system with cooldowns and generated PNG rank cards
 - Ticket channels, message capture, close flow, HTML transcript stored in DB
 - Anti-spam with configurable thresholds and timeout duration
 - Scheduled announcements runner
@@ -54,13 +54,13 @@ Recommended permissions for testing: Administrator. For production, narrow it to
 ```bash
 # 1) Start PostgreSQL
 cd discord-server-management-bot
-docker compose up -d
+docker compose up -d   # PostgreSQL only
 
 # 2) Install deps
 npm install
 
 # 3) Configure backend env
-cp .env apps/backend/.env
+cp apps/backend/.env.example apps/backend/.env
 # edit apps/backend/.env with your Discord app credentials
 
 # 4) Create DB tables
@@ -73,6 +73,9 @@ npm run commands:register
 # 6) Run bot/API + dashboard
 npm run dev
 ```
+
+To run the bot/API in Docker instead of with `npm run dev`, complete step 3 and use
+`docker compose --profile full up -d --build`. The container applies migrations before it starts.
 
 Open the dashboard at:
 
@@ -96,10 +99,12 @@ Deploy `apps/backend` as the service root. Add a Railway PostgreSQL database and
 - `DISCORD_TOKEN`
 - `DISCORD_CLIENT_ID`
 - `DISCORD_CLIENT_SECRET`
-- `DISCORD_REDIRECT_URI=https://your-railway-domain/api/auth/callback`
+- `DISCORD_REDIRECT_URI=https://your-vercel-domain/api/auth/callback` (add the same URL in the Discord Developer Portal)
 - `FRONTEND_URL=https://your-vercel-domain`
 - `COOKIE_SECRET`
 - `NODE_ENV=production`
+
+The API listens on Railway's `PORT`, or on `BACKEND_PORT` (default 3001) when `PORT` is not set.
 
 Run migration during deploy or manually:
 
@@ -112,8 +117,12 @@ npm run prisma:migrate:deploy -w apps/backend
 Deploy `apps/frontend` as the project root. Set:
 
 ```txt
-VITE_API_URL=https://your-railway-domain
+BACKEND_URL=https://your-railway-domain
 ```
+
+`vercel.json` proxies `/api` to `BACKEND_URL`, so the login cookie belongs to the dashboard's own domain.
+Leave `VITE_API_URL` unset: calling Railway directly makes it a third-party cookie, which Safari and other
+browsers block. For the same reason, `DISCORD_REDIRECT_URI` must use the Vercel domain.
 
 ## Security notes
 

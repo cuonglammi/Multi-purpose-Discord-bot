@@ -16,7 +16,9 @@ services:
       timeout: 5s
       retries: 10
 
+  # Opt-in: `docker compose --profile full up -d --build`. Local development runs the backend with npm.
   backend:
+    profiles: ["full"]
     build:
       context: .
       dockerfile: apps/backend/Dockerfile

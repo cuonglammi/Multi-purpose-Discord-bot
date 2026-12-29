@@ -70,6 +70,7 @@ model GuildConfig {
   goodbyeMessage           String   @default("{user} left {server}.")
   autoRoleId               String?
   logChannelId             String?
+  ticketStaffRoleId        String?
   antiSpamEnabled          Boolean  @default(true)
   antiSpamMaxMessages      Int      @default(5)
   antiSpamWindowSeconds    Int      @default(8)
@@ -188,6 +189,8 @@ model ScheduledAnnouncement {
   intervalMinutes  Int?
   enabled          Boolean   @default(true)
   lastSentAt       DateTime?
+  failedAttempts   Int       @default(0)
+  lastError        String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

@@ -7,10 +7,11 @@ import {
 import { ensureGuild, getOrCreateGuildConfig, renderTemplate } from '../services/guildConfig.js';
 import { awardMessageXp } from '../services/xp.js';
 import { handleAntiSpam } from '../services/antiSpam.js';
-import { captureTicketMessage } from '../services/tickets.js';
+import { captureTicketMessage, closeTicketForDeletedChannel } from '../services/tickets.js';
 import { baseLogEmbed, sendGuildLog } from '../services/logging.js';
 import { handleInteraction } from './commands.js';
 import { prisma } from '../lib/prisma.js';
+import { recordMemberSnapshot } from '../jobs/memberSnapshots.js';
 
 async function sendConfiguredMessage(client: Client, guildId: string, channelId: string | null, content: string) {
   if (!channelId) return;
@@ -24,20 +25,38 @@ function messageAuthorLine(message: Message | PartialMessage) {
   return message.author ? `${message.author.tag} (${message.author.id})` : 'Unknown user';
 }
 
+// discord.js does not await listeners, so a rejection here would otherwise end the process.
+function safely<Args extends unknown[]>(name: string, handler: (...args: Args) => Promise<void>) {
+  return async (...args: Args) => {
+    try {
+      await handler(...args);
+    } catch (error) {
+      console.error(`Discord ${name} handler failed:`, error);
+    }
+  };
+}
+
 export function registerDiscordEvents(client: Client) {
-  client.once('clientReady', async () => {
+  client.on('error', (error) => console.error('Discord client error:', error));
+
+  client.once('clientReady', safely('clientReady', async () => {
     console.log(`Logged in as ${client.user?.tag}`);
     for (const [, guild] of client.guilds.cache) {
       await ensureGuild({ id: guild.id, name: guild.name, icon: guild.iconURL() });
-      await prisma.memberSnapshot.create({ data: { guildId: guild.id, memberCount: guild.memberCount } }).catch(() => undefined);
+      await recordMemberSnapshot(guild);
     }
-  });
+  }));
 
-  client.on('guildCreate', async (guild) => {
+  client.on('guildCreate', safely('guildCreate', async (guild) => {
     await ensureGuild({ id: guild.id, name: guild.name, icon: guild.iconURL() });
-  });
+    await recordMemberSnapshot(guild);
+  }));
 
-  client.on('guildMemberAdd', async (member) => {
+  client.on('channelDelete', safely('channelDelete', async (channel) => {
+    await closeTicketForDeletedChannel(channel.id);
+  }));
+
+  client.on('guildMemberAdd', safely('guildMemberAdd', async (member) => {
     await ensureGuild({ id: member.guild.id, name: member.guild.name, icon: member.guild.iconURL() });
     const config = await getOrCreateGuildConfig(member.guild.id);
 
@@ -57,9 +76,9 @@ export function registerDiscordEvents(client: Client) {
       config.welcomeChannelId,
       renderTemplate(config.welcomeMessage, { user: `${member}`, server: member.guild.name, memberCount: member.guild.memberCount })
     );
-  });
+  }));
 
-  client.on('guildMemberRemove', async (member) => {
+  client.on('guildMemberRemove', safely('guildMemberRemove', async (member) => {
     const config = await getOrCreateGuildConfig(member.guild.id);
     await sendConfiguredMessage(
       client,
@@ -67,14 +86,14 @@ export function registerDiscordEvents(client: Client) {
       config.goodbyeChannelId,
       renderTemplate(config.goodbyeMessage, { user: member.user.tag, server: member.guild.name, memberCount: member.guild.memberCount })
     );
-  });
+  }));
 
-  client.on('interactionCreate', async (interaction) => {
+  client.on('interactionCreate', safely('interactionCreate', async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
     await handleInteraction(interaction);
-  });
+  }));
 
-  client.on('messageCreate', async (message) => {
+  client.on('messageCreate', safely('messageCreate', async (message) => {
     if (!message.inGuild() || message.author.bot) return;
     await captureTicketMessage(message);
     await handleAntiSpam(message);
@@ -83,9 +102,9 @@ export function registerDiscordEvents(client: Client) {
     if (result?.leveledUp) {
       await message.channel.send(`${message.author} leveled up to **${result.member.level}**!`).catch(() => undefined);
     }
-  });
+  }));
 
-  client.on('messageDelete', async (message) => {
+  client.on('messageDelete', safely('messageDelete', async (message) => {
     if (!message.guildId) return;
     const embed = baseLogEmbed('Message deleted')
       .addFields(
@@ -94,9 +113,9 @@ export function registerDiscordEvents(client: Client) {
         { name: 'Content', value: message.content?.slice(0, 1024) || '[empty or unavailable]', inline: false }
       );
     await sendGuildLog(client, message.guildId, embed);
-  });
+  }));
 
-  client.on('messageUpdate', async (oldMessage, newMessage) => {
+  client.on('messageUpdate', safely('messageUpdate', async (oldMessage, newMessage) => {
     if (!newMessage.guildId) return;
     if (oldMessage.content === newMessage.content) return;
 
@@ -110,7 +129,5 @@ export function registerDiscordEvents(client: Client) {
         { name: 'After', value: newMessage.content?.slice(0, 1024) || '[empty or unavailable]', inline: false }
       );
     await sendGuildLog(client, newMessage.guildId, embed);
-  });
-
-
+  }));
 }

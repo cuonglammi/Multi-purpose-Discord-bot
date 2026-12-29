@@ -26,6 +26,7 @@ const configSchema = z.object({
   goodbyeMessage: z.string().min(1).max(1500).optional(),
   autoRoleId: z.string().nullable().optional(),
   logChannelId: z.string().nullable().optional(),
+  ticketStaffRoleId: z.string().nullable().optional(),
   antiSpamEnabled: z.boolean().optional(),
   antiSpamMaxMessages: z.number().int().min(2).max(50).optional(),
   antiSpamWindowSeconds: z.number().int().min(2).max(120).optional(),
@@ -42,6 +43,8 @@ const announcementSchema = z.object({
   sendAt: z.string().datetime(),
   intervalMinutes: z.number().int().min(1).max(525600).nullable().optional()
 });
+
+const announcementUpdateSchema = z.object({ enabled: z.boolean() });
 
 const sendEmbedSchema = z.object({
   channelId: z.string().min(1),
@@ -193,10 +196,10 @@ export function guildRoutes(client: Client) {
   router.get('/:guildId/analytics', async (req, res, next) => {
     try {
       const [snapshots, commandUsage] = await Promise.all([
-        prisma.memberSnapshot.findMany({ where: { guildId: req.params.guildId }, orderBy: { createdAt: 'asc' }, take: 90 }),
+        prisma.memberSnapshot.findMany({ where: { guildId: req.params.guildId }, orderBy: { createdAt: 'desc' }, take: 90 }),
         prisma.commandLog.groupBy({ by: ['commandName'], where: { guildId: req.params.guildId }, _count: { commandName: true } })
       ]);
-      res.json({ snapshots, commandUsage: commandUsage.map((row) => ({ commandName: row.commandName, count: row._count.commandName })) });
+      res.json({ snapshots: snapshots.reverse(), commandUsage: commandUsage.map((row) => ({ commandName: row.commandName, count: row._count.commandName })) });
     } catch (error) {
       next(error);
     }
@@ -232,8 +235,12 @@ export function guildRoutes(client: Client) {
   router.get('/:guildId/announcements', async (req, res, next) => {
     try {
       const announcements = await prisma.scheduledAnnouncement.findMany({
-        where: { guildId: req.params.guildId },
-        orderBy: { sendAt: 'asc' },
+        // Hide one-time announcements that were delivered; keep paused, failed and recurring ones.
+        where: {
+          guildId: req.params.guildId,
+          OR: [{ enabled: true }, { intervalMinutes: { not: null } }, { lastSentAt: null }]
+        },
+        orderBy: [{ enabled: 'desc' }, { sendAt: 'asc' }],
         take: 100
       });
       res.json(announcements);
@@ -255,6 +262,45 @@ export function guildRoutes(client: Client) {
         }
       });
       res.status(201).json(announcement);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch('/:guildId/announcements/:announcementId', async (req, res, next) => {
+    try {
+      const { enabled } = announcementUpdateSchema.parse(req.body);
+      const existing = await prisma.scheduledAnnouncement.findFirst({
+        where: { id: req.params.announcementId, guildId: req.params.guildId }
+      });
+      if (!existing) {
+        res.status(404).json({ error: 'Announcement not found.' });
+        return;
+      }
+      if (enabled && !existing.intervalMinutes && existing.lastSentAt) {
+        res.status(409).json({ error: 'This announcement has already been sent.' });
+        return;
+      }
+      const updated = await prisma.scheduledAnnouncement.update({
+        where: { id: existing.id },
+        data: enabled ? { enabled, failedAttempts: 0, lastError: null } : { enabled }
+      });
+      res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete('/:guildId/announcements/:announcementId', async (req, res, next) => {
+    try {
+      const { count } = await prisma.scheduledAnnouncement.deleteMany({
+        where: { id: req.params.announcementId, guildId: req.params.guildId }
+      });
+      if (!count) {
+        res.status(404).json({ error: 'Announcement not found.' });
+        return;
+      }
+      res.json({ ok: true });
     } catch (error) {
       next(error);
     }

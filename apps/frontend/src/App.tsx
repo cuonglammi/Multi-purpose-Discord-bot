@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { api } from './lib/api';
+import { Button } from './components/Field';
+import { api, ApiError, errorMessage } from './lib/api';
 import type { Guild, User } from './lib/types';
 import Login from './pages/Login';
 import Settings from './pages/Settings';
@@ -17,22 +18,27 @@ export default function App() {
   const [guilds, setGuilds] = useState<Guild[]>([]);
   const [selectedGuildId, setSelectedGuildId] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const navigate = useNavigate();
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const me = await api<User>('/api/auth/me');
-        const serverList = await api<Guild[]>('/api/guilds');
-        setUser(me);
-        setGuilds(serverList);
-        setSelectedGuildId((current) => current ?? serverList[0]?.id);
-      } catch {
-        setUser(null);
-      } finally {
-        setLoading(false);
-      }
+  async function load() {
+    setLoading(true);
+    setLoadError('');
+    try {
+      setUser(await api<User>('/api/auth/me'));
+      const serverList = await api<Guild[]>('/api/guilds');
+      setGuilds(serverList);
+      setSelectedGuildId((current) => current ?? serverList[0]?.id);
+    } catch (error) {
+      // Only a 401 means signed out; rate limits and outages can be retried.
+      if (error instanceof ApiError && error.status === 401) setUser(null);
+      else setLoadError(errorMessage(error));
+    } finally {
+      setLoading(false);
     }
+  }
+
+  useEffect(() => {
     void load();
   }, []);
 
@@ -43,7 +49,25 @@ export default function App() {
     navigate('/dashboard/settings');
   }
 
+  function handleLogout() {
+    setUser(null);
+    setGuilds([]);
+    setSelectedGuildId(undefined);
+    navigate('/');
+  }
+
   if (loading) return <div className="grid min-h-screen place-items-center text-white">Loading dashboard...</div>;
+
+  if (loadError) {
+    return (
+      <div className="grid min-h-screen place-items-center px-4 text-center text-white">
+        <div className="space-y-4">
+          <p role="alert">Could not load the dashboard. {loadError}</p>
+          <Button onClick={() => void load()}>Try again</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Routes>
@@ -52,7 +76,7 @@ export default function App() {
         path="/dashboard"
         element={
           user ? (
-            <Layout user={user} guilds={guilds} selectedGuildId={selectedGuildId} onSelectGuild={selectGuild} />
+            <Layout user={user} guilds={guilds} selectedGuildId={selectedGuildId} onSelectGuild={selectGuild} onLogout={handleLogout} />
           ) : <Navigate to="/" replace />
         }
       >

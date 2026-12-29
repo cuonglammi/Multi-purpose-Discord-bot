@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Card, CardTitle } from '../components/Card';
 import { Button, Input, Label, Select, Textarea } from '../components/Field';
-import { api } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import type { Channel, Guild } from '../lib/types';
 
 export default function EmbedBuilder({ guild }: { guild?: Guild }) {
@@ -18,17 +18,21 @@ export default function EmbedBuilder({ guild }: { guild?: Guild }) {
     void api<Channel[]>(`/api/guilds/${guild.id}/channels`).then((items) => {
       setChannels(items);
       setChannelId((current) => current || items[0]?.id || '');
-    });
+    }).catch((error) => setStatus(errorMessage(error)));
   }, [guild]);
 
   async function send() {
     if (!guild || !channelId) return;
     setStatus('Sending...');
-    await api(`/api/guilds/${guild.id}/send-embed`, {
-      method: 'POST',
-      body: JSON.stringify({ channelId, title, description, color, footer })
-    });
-    setStatus('Sent.');
+    try {
+      await api(`/api/guilds/${guild.id}/send-embed`, {
+        method: 'POST',
+        body: JSON.stringify({ channelId, title, description, color, footer })
+      });
+      setStatus('Sent.');
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
   }
 
   if (!guild) return null;

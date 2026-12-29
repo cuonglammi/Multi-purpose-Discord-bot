@@ -1,6 +1,8 @@
 import {
+  DiscordAPIError,
   EmbedBuilder,
   PermissionFlagsBits,
+  RESTJSONErrorCodes,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
   type GuildMember
@@ -8,6 +10,7 @@ import {
 import { prisma } from '../lib/prisma.js';
 import { buildRankCardAttachment } from '../services/xp.js';
 import { baseLogEmbed, sendGuildLog } from '../services/logging.js';
+import { outranks } from '../services/permissions.js';
 import { createTicket, closeTicket } from '../services/tickets.js';
 
 export const commands = [
@@ -17,26 +20,26 @@ export const commands = [
     .setDescription('Warn a member and DM them.')
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((option) => option.setName('user').setDescription('Member to warn').setRequired(true))
-    .addStringOption((option) => option.setName('reason').setDescription('Reason').setRequired(true)),
+    .addStringOption((option) => option.setName('reason').setDescription('Reason').setMaxLength(512).setRequired(true)),
   new SlashCommandBuilder()
     .setName('kick')
     .setDescription('Kick a member and DM them.')
     .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
     .addUserOption((option) => option.setName('user').setDescription('Member to kick').setRequired(true))
-    .addStringOption((option) => option.setName('reason').setDescription('Reason').setRequired(false)),
+    .addStringOption((option) => option.setName('reason').setDescription('Reason').setMaxLength(512).setRequired(false)),
   new SlashCommandBuilder()
     .setName('ban')
     .setDescription('Ban a member and DM them.')
     .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
     .addUserOption((option) => option.setName('user').setDescription('Member to ban').setRequired(true))
-    .addStringOption((option) => option.setName('reason').setDescription('Reason').setRequired(false)),
+    .addStringOption((option) => option.setName('reason').setDescription('Reason').setMaxLength(512).setRequired(false)),
   new SlashCommandBuilder()
     .setName('timeout')
     .setDescription('Timeout a member and DM them.')
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .addUserOption((option) => option.setName('user').setDescription('Member to timeout').setRequired(true))
     .addIntegerOption((option) => option.setName('minutes').setDescription('Timeout duration in minutes').setMinValue(1).setMaxValue(40320).setRequired(true))
-    .addStringOption((option) => option.setName('reason').setDescription('Reason').setRequired(false)),
+    .addStringOption((option) => option.setName('reason').setDescription('Reason').setMaxLength(512).setRequired(false)),
   new SlashCommandBuilder()
     .setName('rank')
     .setDescription('Show your XP rank card.')
@@ -61,7 +64,11 @@ async function ensureCachedInteraction(interaction: ChatInputCommandInteraction)
 
 async function getTargetMember(interaction: ChatInputCommandInteraction<'cached'>) {
   const user = interaction.options.getUser('user', true);
-  const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+  const member = await interaction.guild.members.fetch(user.id).catch((error: unknown) => {
+    if (error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMember) return null;
+    // Do not treat other failures as "not a member": that would skip the hierarchy check.
+    throw error;
+  });
   return { user, member };
 }
 
@@ -88,6 +95,7 @@ async function handleWarn(interaction: ChatInputCommandInteraction<'cached'>) {
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   const { user, member } = await getTargetMember(interaction);
   const reason = interaction.options.getString('reason', true);
 
@@ -103,7 +111,7 @@ async function handleWarn(interaction: ChatInputCommandInteraction<'cached'>) {
       .addFields({ name: 'Reason', value: reason })
   );
 
-  await interaction.reply({ content: `Warned ${user.tag}.`, ephemeral: true });
+  await interaction.editReply(`Warned ${user.tag}.`);
 }
 
 async function handleKick(interaction: ChatInputCommandInteraction<'cached'>) {
@@ -112,9 +120,19 @@ async function handleKick(interaction: ChatInputCommandInteraction<'cached'>) {
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   const { user, member } = await getTargetMember(interaction);
   if (!member) {
-    await interaction.reply({ content: 'That member is not in this server.', ephemeral: true });
+    await interaction.editReply('That member is not in this server.');
+    return;
+  }
+
+  if (!outranks(interaction.member, member)) {
+    await interaction.editReply('You can only kick members whose highest role is below yours.');
+    return;
+  }
+  if (!member.kickable) {
+    await interaction.editReply('I cannot kick that member. Check my role position and permissions.');
     return;
   }
 
@@ -124,7 +142,7 @@ async function handleKick(interaction: ChatInputCommandInteraction<'cached'>) {
   await prisma.moderationAction.create({ data: { guildId: interaction.guildId, targetId: user.id, moderatorId: interaction.user.id, type: 'KICK', reason } });
 
   await sendGuildLog(interaction.client, interaction.guildId, baseLogEmbed('Member kicked').setDescription(`${user.tag} was kicked.`).addFields({ name: 'Reason', value: reason }));
-  await interaction.reply({ content: `Kicked ${user.tag}.`, ephemeral: true });
+  await interaction.editReply(`Kicked ${user.tag}.`);
 }
 
 async function handleBan(interaction: ChatInputCommandInteraction<'cached'>) {
@@ -133,14 +151,24 @@ async function handleBan(interaction: ChatInputCommandInteraction<'cached'>) {
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   const { user, member } = await getTargetMember(interaction);
+  if (member && !outranks(interaction.member, member)) {
+    await interaction.editReply('You can only ban members whose highest role is below yours.');
+    return;
+  }
+  if (member && !member.bannable) {
+    await interaction.editReply('I cannot ban that member. Check my role position and permissions.');
+    return;
+  }
+
   const reason = interaction.options.getString('reason') ?? 'No reason provided';
   await safeDm(member, `You were banned from ${interaction.guild.name}. Reason: ${reason}`);
   await interaction.guild.members.ban(user.id, { reason });
   await prisma.moderationAction.create({ data: { guildId: interaction.guildId, targetId: user.id, moderatorId: interaction.user.id, type: 'BAN', reason } });
 
   await sendGuildLog(interaction.client, interaction.guildId, baseLogEmbed('Member banned').setDescription(`${user.tag} was banned.`).addFields({ name: 'Reason', value: reason }));
-  await interaction.reply({ content: `Banned ${user.tag}.`, ephemeral: true });
+  await interaction.editReply(`Banned ${user.tag}.`);
 }
 
 async function handleTimeout(interaction: ChatInputCommandInteraction<'cached'>) {
@@ -149,31 +177,42 @@ async function handleTimeout(interaction: ChatInputCommandInteraction<'cached'>)
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   const { user, member } = await getTargetMember(interaction);
   if (!member) {
-    await interaction.reply({ content: 'That member is not in this server.', ephemeral: true });
+    await interaction.editReply('That member is not in this server.');
+    return;
+  }
+
+  if (!outranks(interaction.member, member)) {
+    await interaction.editReply('You can only time out members whose highest role is below yours.');
+    return;
+  }
+  if (!member.moderatable) {
+    await interaction.editReply('I cannot time out that member. Check my role position and permissions.');
     return;
   }
 
   const minutes = interaction.options.getInteger('minutes', true);
   const reason = interaction.options.getString('reason') ?? 'No reason provided';
-  await safeDm(member, `You were timed out in ${interaction.guild.name} for ${minutes} minute(s). Reason: ${reason}`);
   await member.timeout(minutes * 60_000, reason);
+  await safeDm(member, `You were timed out in ${interaction.guild.name} for ${minutes} minute(s). Reason: ${reason}`);
   await prisma.moderationAction.create({ data: { guildId: interaction.guildId, targetId: user.id, moderatorId: interaction.user.id, type: 'TIMEOUT', reason, durationSeconds: minutes * 60 } });
 
   await sendGuildLog(interaction.client, interaction.guildId, baseLogEmbed('Member timed out').setDescription(`${user.tag} was timed out for ${minutes} minute(s).`).addFields({ name: 'Reason', value: reason }));
-  await interaction.reply({ content: `Timed out ${user.tag} for ${minutes} minute(s).`, ephemeral: true });
+  await interaction.editReply(`Timed out ${user.tag} for ${minutes} minute(s).`);
 }
 
 async function handleRank(interaction: ChatInputCommandInteraction<'cached'>) {
+  await interaction.deferReply();
   const user = interaction.options.getUser('user') ?? interaction.user;
   const member = await interaction.guild.members.fetch(user.id).catch(() => null);
   if (!member) {
-    await interaction.reply({ content: 'That member is not in this server.', ephemeral: true });
+    await interaction.editReply('That member is not in this server.');
     return;
   }
   const attachment = await buildRankCardAttachment(member);
-  await interaction.reply({ files: [attachment] });
+  await interaction.editReply({ files: [attachment] });
 }
 
 async function handleLeaderboard(interaction: ChatInputCommandInteraction<'cached'>) {
@@ -191,7 +230,8 @@ async function handleLeaderboard(interaction: ChatInputCommandInteraction<'cache
 }
 
 export async function handleInteraction(interaction: ChatInputCommandInteraction) {
-  await logCommand(interaction);
+  // Not awaited: a slow database must not use up Discord's three-second reply window.
+  void logCommand(interaction);
   const cached = await ensureCachedInteraction(interaction);
   if (!cached) return;
 
@@ -230,7 +270,12 @@ export async function handleInteraction(interaction: ChatInputCommandInteraction
   } catch (error) {
     console.error(error);
     const content = 'Command failed. Check my role hierarchy and permissions, then try again.';
-    if (cached.replied || cached.deferred) await cached.followUp({ content, ephemeral: true });
-    else await cached.reply({ content, ephemeral: true });
+    try {
+      if (cached.deferred && !cached.replied) await cached.editReply(content);
+      else if (cached.replied) await cached.followUp({ content, ephemeral: true });
+      else await cached.reply({ content, ephemeral: true });
+    } catch (replyError) {
+      console.error('Could not report the command failure:', replyError);
+    }
   }
 }
