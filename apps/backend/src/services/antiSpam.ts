@@ -21,8 +21,16 @@ export async function handleAntiSpam(message: Message<true>) {
   if (recent.length < config.antiSpamMaxMessages) return;
   buckets.set(key, []);
 
+  // Administrators and members ranked above the bot cannot be timed out.
+  if (!message.member.moderatable) return;
+
   const reason = `Anti-spam: ${recent.length} messages in ${config.antiSpamWindowSeconds}s`;
-  await message.member.timeout(config.antiSpamTimeoutSeconds * 1000, reason).catch(() => undefined);
+  try {
+    await message.member.timeout(config.antiSpamTimeoutSeconds * 1000, reason);
+  } catch (error) {
+    console.error(`Anti-spam timeout failed in guild ${message.guild.id}:`, error);
+    return;
+  }
   await message.author.send(`You were timed out in ${message.guild.name}. Reason: ${reason}`).catch(() => undefined);
 
   await prisma.moderationAction.create({

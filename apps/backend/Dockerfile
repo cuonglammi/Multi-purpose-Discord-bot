@@ -34,4 +34,5 @@ COPY --from=build /app/node_modules ./node_modules
 WORKDIR /app/apps/backend
 USER node
 EXPOSE 3001
-CMD ["node", "dist/index.js"]
+# Apply pending migrations before starting so a fresh database works.
+CMD ["sh", "-c", "npm run prisma:migrate:deploy && exec node dist/index.js"]

@@ -1,7 +1,13 @@
+import { createRequire } from 'node:module';
+import { Resvg } from '@resvg/resvg-js';
 import type { GuildMember } from 'discord.js';
 import { AttachmentBuilder } from 'discord.js';
 import { prisma } from '../lib/prisma.js';
 import { getOrCreateGuildConfig } from './guildConfig.js';
+
+// Bundled fonts: slim containers have none installed, and text would silently disappear.
+const require = createRequire(import.meta.url);
+const fontFiles = ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map((file) => require.resolve(`dejavu-fonts-ttf/ttf/${file}`));
 
 const cooldowns = new Map<string, number>();
 
@@ -82,7 +88,7 @@ export async function buildRankCardAttachment(member: GuildMember) {
   const progress = Math.min(1, Math.max(0, (xp - currentLevelXp) / Math.max(1, nextLevelXp - currentLevelXp)));
   const width = 760;
   const fill = Math.round(520 * progress);
-  const initials = member.displayName.slice(0, 2).toUpperCase();
+  const initials = Array.from(member.displayName).slice(0, 2).join('').toUpperCase();
 
   const svg = `
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="220" viewBox="0 0 ${width} 220">
@@ -94,13 +100,14 @@ export async function buildRankCardAttachment(member: GuildMember) {
   </defs>
   <rect width="760" height="220" rx="28" fill="url(#bg)"/>
   <circle cx="102" cy="110" r="62" fill="#4f46e5"/>
-  <text x="102" y="124" text-anchor="middle" font-family="Arial" font-size="34" font-weight="700" fill="#fff">${escapeXml(initials)}</text>
-  <text x="190" y="76" font-family="Arial" font-size="34" font-weight="700" fill="#fff">${escapeXml(member.displayName)}</text>
-  <text x="190" y="112" font-family="Arial" font-size="20" fill="#c7d2fe">Level ${level} • ${xp} XP</text>
+  <text x="102" y="124" text-anchor="middle" font-family="DejaVu Sans" font-size="34" font-weight="700" fill="#fff">${escapeXml(initials)}</text>
+  <text x="190" y="76" font-family="DejaVu Sans" font-size="34" font-weight="700" fill="#fff">${escapeXml(member.displayName)}</text>
+  <text x="190" y="112" font-family="DejaVu Sans" font-size="20" fill="#c7d2fe">Level ${level} • ${xp} XP</text>
   <rect x="190" y="142" width="520" height="24" rx="12" fill="#1f2937"/>
   <rect x="190" y="142" width="${fill}" height="24" rx="12" fill="#22c55e"/>
-  <text x="190" y="190" font-family="Arial" font-size="16" fill="#e5e7eb">${nextLevelXp - xp} XP until level ${level + 1}</text>
+  <text x="190" y="190" font-family="DejaVu Sans" font-size="16" fill="#e5e7eb">${nextLevelXp - xp} XP until level ${level + 1}</text>
 </svg>`;
 
-  return new AttachmentBuilder(Buffer.from(svg), { name: 'rank-card.svg' });
+  const png = new Resvg(svg, { font: { fontFiles, loadSystemFonts: true, defaultFontFamily: 'DejaVu Sans' } }).render().asPng();
+  return new AttachmentBuilder(png, { name: 'rank-card.png' });
 }

@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import type { Client } from 'discord.js';
+import { ZodError } from 'zod';
 import { DiscordGuildRateLimitError } from '../services/discordGuilds.js';
 import { config } from '../config.js';
 import { authRoutes } from './routes/auth.routes.js';
@@ -25,6 +26,13 @@ export function createApp(client: Client) {
     if (error instanceof DiscordGuildRateLimitError) {
       res.setHeader('Retry-After', String(error.retryAfter));
       res.status(429).json({ error: error.message, retryAfter: error.retryAfter });
+      return;
+    }
+    if (error instanceof ZodError) {
+      const message = error.issues
+        .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
+        .join('; ');
+      res.status(400).json({ error: message });
       return;
     }
     console.error(error);

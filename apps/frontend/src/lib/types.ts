@@ -32,6 +32,7 @@ export type GuildConfig = {
   goodbyeMessage: string;
   autoRoleId?: string | null;
   logChannelId?: string | null;
+  ticketStaffRoleId?: string | null;
   antiSpamEnabled: boolean;
   antiSpamMaxMessages: number;
   antiSpamWindowSeconds: number;

@@ -4,6 +4,7 @@ import { createApp } from './api/app.js';
 import { discord, startDiscord } from './lib/discord.js';
 import { commandData } from './discord/commands.js';
 import { startAnnouncementRunner } from './jobs/announcementRunner.js';
+import { startMemberSnapshotRunner } from './jobs/memberSnapshots.js';
 
 async function maybeRegisterCommands() {
   if (!config.registerCommandsOnStart) return;
@@ -26,6 +27,7 @@ async function main() {
   });
 
   startAnnouncementRunner(discord);
+  startMemberSnapshotRunner(discord);
 }
 
 main().catch((error) => {
